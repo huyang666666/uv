@@ -503,6 +503,22 @@ impl<'a, Context: BuildContext> DistributionDatabase<'a, Context> {
             return Ok(ArchiveMetadata::from_metadata23(metadata.clone()));
         }
 
+        // An index that serves neither PEP 658 metadata nor working range requests makes
+        // `wheel_metadata` stream the whole wheel to reach `METADATA` at its end, keep only the
+        // metadata, and leave the install to download the same wheel again. When the caller
+        // knows its index is like that (`UV_DOWNLOAD_WHEEL_FOR_METADATA`), fetch such a wheel
+        // once, into the cache, and read the metadata from there; the install reuses it. This
+        // is the path the streaming-unsupported fallback below already takes.
+        if download_wheel_for_metadata() && lacks_remote_metadata(dist) {
+            let wheel = self.get_wheel(dist, hashes).await?;
+            let metadata = wheel.metadata()?;
+            let hashes = wheel.hashes;
+            return Ok(ArchiveMetadata {
+                metadata: Metadata::from_metadata23(metadata),
+                hashes,
+            });
+        }
+
         let result = self
             .client
             .managed(|client| {
@@ -1405,4 +1421,25 @@ mod tests {
             "https://files.pythonhosted.org/flask-3.1.0%2Bcu124-py3-none-any.whl.tar.zst"
         );
     }
+}
+
+/// Whether the caller asked for wheels without PEP 658 metadata to be downloaded whole,
+/// into the cache, to read their metadata (see `get_wheel_metadata`).
+fn download_wheel_for_metadata() -> bool {
+    std::env::var_os("UV_DOWNLOAD_WHEEL_FOR_METADATA")
+        .is_some_and(|value| !value.is_empty() && value != "0" && value != "false")
+}
+
+/// A remote registry wheel whose index offers no separate metadata file.
+fn lacks_remote_metadata(dist: &BuiltDist) -> bool {
+    let BuiltDist::Registry(wheels) = dist else {
+        return false;
+    };
+    let wheel = wheels.best_wheel();
+    !wheel.file.dist_info_metadata
+        && wheel
+            .file
+            .url
+            .to_url()
+            .is_ok_and(|url| url.scheme() != "file")
 }
