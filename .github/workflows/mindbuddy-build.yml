@@ -1,0 +1,70 @@
+# Builds the patched uv that MindBuddy bundles, in the same layout as the
+# official release archives (see MINDBUDDY.md). Nothing else runs here.
+name: MindBuddy uv build
+
+on:
+  push:
+    branches: ["mindbuddy/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.target }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-14
+            target: aarch64-apple-darwin
+          - os: macos-15-intel
+            target: x86_64-apple-darwin
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+    steps:
+      - uses: actions/checkout@v4
+      - name: Toolchain
+        shell: bash
+        # rust-toolchain.toml pins the channel; rustup installs it on first use.
+        run: |
+          rustup show active-toolchain || rustup toolchain install
+          rustup target add ${{ matrix.target }}
+      - name: Build
+        shell: bash
+        run: |
+          features=""
+          if [[ "${{ matrix.target }}" == *windows* ]]; then features="--features windows-gui-bin"; fi
+          cargo build --release --locked --target ${{ matrix.target }} -p uv --bins $features
+      - name: Smoke test
+        shell: bash
+        run: target/${{ matrix.target }}/release/uv --version
+      - name: Package (macOS)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          name=uv-${{ matrix.target }}
+          mkdir -p dist/$name
+          cp target/${{ matrix.target }}/release/uv target/${{ matrix.target }}/release/uvx dist/$name/
+          tar -C dist -czf dist/$name.tar.gz $name
+          (cd dist && shasum -a 256 $name.tar.gz | sed 's/  / */' > $name.tar.gz.sha256)
+      - name: Package (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $name = "uv-${{ matrix.target }}"
+          New-Item -ItemType Directory -Force dist | Out-Null
+          $bin = "target/${{ matrix.target }}/release"
+          Compress-Archive -Path "$bin/uv.exe","$bin/uvx.exe","$bin/uvw.exe" -DestinationPath "dist/$name.zip"
+          $hash = (Get-FileHash "dist/$name.zip" -Algorithm SHA256).Hash.ToLower()
+          Set-Content -NoNewline -Encoding ascii "dist/$name.zip.sha256" "$hash *$name.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: uv-${{ matrix.target }}
+          path: |
+            dist/*.tar.gz
+            dist/*.zip
+            dist/*.sha256
+          if-no-files-found: error
