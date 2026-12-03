@@ -2,8 +2,10 @@
 
 This branch is uv at an upstream release tag plus one patch, built by
 `.github/workflows/mindbuddy-build.yml` for the three targets MindBuddy ships.
-The archives go into MindBuddy's `apps/electron/vendor-src/uv/` under the
-official file names.
+MindBuddy uses only the Windows archive (into `apps/electron/vendor-src/uv/`
+under the official file name) and sets the variable below on Windows only:
+Windows wheels keep `METADATA` at the end, macOS wheels near the start, where
+uv's streaming stops early and the patch gains nothing.
 
 ## The patch
 
@@ -22,4 +24,4 @@ cache. Without the variable, behaviour is upstream's.
 
 1. Branch `mindbuddy/<version>` from the upstream tag.
 2. Cherry-pick the patch commit and this file and workflow commit.
-3. Push; download the three artifacts from the workflow run.
+3. Push; download the `uv-x86_64-pc-windows-msvc` artifact from the workflow run.
